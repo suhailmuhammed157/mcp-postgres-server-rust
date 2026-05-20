@@ -1,15 +1,17 @@
-
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{protocol::{Request, Response, codes}, tools};
+use crate::{
+    protocol::{Request, Response, codes},
+    tools,
+};
 
 // Parses one line and routes it to the right handler.
 // Returns None for notifications (no "id" field = no reply expected).
 pub async fn handle(line: &str, pool: &PgPool) -> Option<Response> {
     // Try to parse as a Request — return a parse error if malformed
     let req: Request = match serde_json::from_str(line) {
-        Ok(r)  => r,
+        Ok(r) => r,
         Err(e) => {
             // Can't echo an id back — we never parsed one
             return Some(Response::err(None, codes::PARSE_ERROR, e.to_string()));
@@ -24,12 +26,15 @@ pub async fn handle(line: &str, pool: &PgPool) -> Option<Response> {
     let id = req.id.clone();
 
     let result = match req.method.as_str() {
-        "initialize"  => handle_initialize(),
-        "tools/list"  => handle_tools_list(),
-        "tools/call"  => handle_tools_call(req.params,pool).await,
+        "initialize" => handle_initialize(),
+        "tools/list" => handle_tools_list(),
+        "tools/call" => handle_tools_call(req.params, pool).await,
         _ => {
-            return Some(Response::err(id, codes::METHOD_NOT_FOUND,
-                format!("unknown method: {}", req.method)));
+            return Some(Response::err(
+                id,
+                codes::METHOD_NOT_FOUND,
+                format!("unknown method: {}", req.method),
+            ));
         }
     };
 
@@ -76,11 +81,28 @@ fn handle_tools_list() -> serde_json::Value {
                     },
                     "required": ["sql"]
                 }
+            },
+            {
+              "name": "get_procedure",
+              "description": "Fetch the full source code and signature of a stored procedure or function",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                      "schema": {
+                        "type": "string",
+                        "description": "Schema name — defaults to public if not provided"
+                        },
+                    "name": {
+                      "type": "string",
+                      "description": "Exact name of the procedure or function"
+                    }
+                },
+              "required": ["name"]   // schema is optional
+              }
             }
         ]
     })
 }
-
 
 async fn handle_tools_call(params: Option<serde_json::Value>, pool: &PgPool) -> serde_json::Value {
     // Pull "name" and "arguments" out of params
@@ -89,31 +111,39 @@ async fn handle_tools_call(params: Option<serde_json::Value>, pool: &PgPool) -> 
         .and_then(|p| p["name"].as_str())
         .unwrap_or("");
 
-    let args = params
-        .as_ref()
-        .and_then(|p| p.get("arguments"));
+    let args = params.as_ref().and_then(|p| p.get("arguments"));
 
     eprintln!("[mcp] tool={} args={:?}", name, args);
 
-
     match name {
-        "list_schema" => {
-            match tools::list_schema(pool).await {
-                Ok(data) => tool_ok(data),
-                Err(e)   => tool_err(e.to_string()),
-            }
-        }
+        "list_schema" => match tools::list_schema(pool).await {
+            Ok(data) => tool_ok(data),
+            Err(e) => tool_err(e.to_string()),
+        },
 
         "run_query" => {
             // Extract the "sql" argument — return a tool error if missing
             let sql = match args.and_then(|a| a["sql"].as_str()) {
                 Some(s) => s,
-                None    => return tool_err("missing required argument: sql".into()),
+                None => return tool_err("missing required argument: sql".into()),
             };
 
             match tools::run_query(pool, sql).await {
                 Ok(rows) => tool_ok(rows),
-                Err(e)   => tool_err(e.to_string()),
+                Err(e) => tool_err(e.to_string()),
+            }
+        }
+        "get_procedure" => {
+            let name = match args.and_then(|a| a["name"].as_str()) {
+                Some(s) => s,
+                None => return tool_err("missing required argument: name".into()),
+            };
+
+            let schema = args.and_then(|a| a["schema"].as_str()).unwrap_or("public");
+
+            match tools::get_procedure(pool, schema, name).await {
+                Ok(data) => tool_ok(data),
+                Err(e) => tool_err(e.to_string()),
             }
         }
 

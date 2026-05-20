@@ -4,14 +4,21 @@ A lightweight [Model Context Protocol (MCP)](https://modelcontextprotocol.io) se
 
 ## What it does
 
-The server speaks the MCP stdio transport — it reads JSON-RPC messages from stdin and writes responses to stdout. It exposes two tools:
+The server speaks the MCP stdio transport — it reads JSON-RPC messages from stdin and writes responses to stdout. It exposes three tools:
 
 | Tool | Description |
 |---|---|
 | `list_schema` | Returns all tables and columns in the `public` schema |
 | `run_query` | Executes a read-only `SELECT` query and returns rows as JSON |
+| `get_procedure` | Fetches the full source code and signature of a stored procedure or function |
 
 `run_query` enforces safety at two levels: it rejects anything that doesn't start with `SELECT`, and wraps every query in a `BEGIN READ ONLY` transaction so Postgres itself prevents mutations.
+
+`get_procedure` accepts a `name` (required) and an optional `schema` (defaults to `public`). Example RPC call:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_procedure","arguments":{"schema":"account","name":"list_users"}}}
+```
 
 ## Requirements
 
@@ -51,7 +58,7 @@ Add the server to your Claude Desktop config (`~/Library/Application Support/Cla
 }
 ```
 
-Restart Claude Desktop. Claude will now be able to call `list_schema` and `run_query` against your database.
+Restart Claude Desktop. Claude will now be able to call `list_schema`, `run_query`, and `get_procedure` against your database.
 
 ## Usage with Claude Code
 
@@ -110,7 +117,7 @@ src/
   main.rs       — stdio event loop (reads lines, writes responses)
   protocol.rs   — JSON-RPC request/response types
   handler.rs    — method routing (initialize, tools/list, tools/call)
-  tools.rs      — SQL logic (list_schema, run_query)
+  tools.rs      — SQL logic (list_schema, run_query, get_procedure)
   db.rs         — connection pool setup
 ```
 

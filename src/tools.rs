@@ -53,6 +53,58 @@ pub async fn list_schema(pool: &PgPool) -> Result<Value> {
     Ok(Value::Object(schema))
 }
 
+
+/// Fetches the full definition of a stored procedure or function.
+/// Accepts schema name + procedure name to support multi-schema databases.
+pub async fn get_procedure(pool: &PgPool, schema: &str, name: &str) -> Result<Value> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT
+            p.proname                                    AS name,
+            pg_get_functiondef(p.oid)                   AS definition,
+            pg_get_function_arguments(p.oid)            AS arguments,
+            pg_get_function_result(p.oid)               AS return_type,
+            l.lanname                                    AS language,
+            CASE p.prokind
+                WHEN 'f' THEN 'function'
+                WHEN 'p' THEN 'procedure'
+                WHEN 'a' THEN 'aggregate'
+                WHEN 'w' THEN 'window'
+            END                                         AS kind
+        FROM pg_proc      p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        JOIN pg_language  l ON l.oid = p.prolang
+        WHERE n.nspname = $1
+          AND p.proname = $2
+        ORDER BY p.oid
+        "#,
+        schema,
+        name
+    )
+    .fetch_all(pool)
+    .await?;
+
+    if rows.is_empty() {
+        anyhow::bail!("no procedure or function found: \"{}.{}\"", schema, name);
+    }
+
+    let result: Vec<Value> = rows.iter().map(|r| json!({
+        "name":        r.name,
+        "schema":      schema,
+        "kind":        r.kind,
+        "language":    r.language,
+        "arguments":   r.arguments,
+        "return_type": r.return_type,
+        "definition":  r.definition,
+    })).collect();
+
+    if result.len() == 1 {
+        Ok(result.into_iter().next().unwrap())
+    } else {
+        Ok(Value::Array(result))
+    }
+}
+
 // ── Run query ──────────────────────────────────────────────────────────────
 
 /// Runs a read-only SELECT query and returns rows as a JSON array.
